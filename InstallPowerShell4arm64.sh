@@ -1,53 +1,95 @@
-
 #!/bin/bash
 ###########################################################
-# Install PowerShell Core on Debian/Ubuntu ARM64 via APT
+# Install PowerShell (Core) on Linux ARM64 via GitHub tarball
+# Microsoft does not ship arm64 PowerShell through the
+# packages.microsoft.com APT repo, so we fetch the official
+# linux-arm64 tarball from the PowerShell GitHub releases.
 ###########################################################
 
-# Exit immediately if a command exits with a non-zero status.
-set -e
+set -euo pipefail
 
-# --- Variables ---
-# Detect Debian/Ubuntu version (adjust if needed for other derivatives)
-# Note: This is a basic detection. A more robust script might use /etc/os-release more thoroughly.
-DEBIAN_VERSION=$(grep "VERSION_ID=" /etc/os-release | cut -d '"' -f 2)
-if [[ -z "$DEBIAN_VERSION" ]]; then
-  echo "Could not automatically determine Debian/Ubuntu version."
-  # Defaulting to 12, as in the original script. Adjust if necessary.
-  DEBIAN_VERSION="12"
-  echo "Defaulting to Debian version ${DEBIAN_VERSION}. Verify compatibility."
+# --- Sanity checks ---
+ARCH="$(uname -m)"
+case "${ARCH}" in
+  aarch64|arm64) ;;
+  *)
+    echo "This script targets ARM64 (aarch64). Detected: ${ARCH}" >&2
+    exit 1
+    ;;
+esac
+
+if [[ "$(uname -s)" != "Linux" ]]; then
+  echo "This script targets Linux. Detected: $(uname -s)" >&2
+  exit 1
 fi
-# Or, explicitly set it:
-# DEBIAN_VERSION="12" # For Debian 12 Bookworm
-# DEBIAN_VERSION="11" # For Debian 11 Bullseye
-# UBUNTU_VERSION="22.04" # For Ubuntu 22.04 Jammy
-# UBUNTU_VERSION="24.04" # For Ubuntu 24.04 Noble
-# Check Microsoft docs for the correct codename/version for your OS.
 
 # --- Prerequisites ---
-echo "Updating package lists and installing prerequisites..."
-sudo apt update
-sudo apt install -y wget apt-transport-https software-properties-common gnupg curl
+echo "Installing prerequisites..."
+if ! command -v apt-get >/dev/null 2>&1; then
+  echo "This script currently supports apt-based Linux distributions for dependency installation." >&2
+  exit 1
+fi
 
-# --- Add Microsoft Repository ---
-# Note: Using the source list method is often preferred over the .deb package.
-echo "Downloading Microsoft GPG key..."
-wget -q "https://packages.microsoft.com/config/debian/${DEBIAN_VERSION}/packages-microsoft-prod.deb" -O packages-microsoft-prod.deb
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends \
+  curl ca-certificates tar libicu-dev less
 
-echo "Installing Microsoft repository configuration..."
-sudo dpkg -i packages-microsoft-prod.deb
+# --- Determine version ---
+# Allow override:  PWSH_VERSION=v7.4.5 ./InstallPowerShell4arm64.sh
+PWSH_VERSION="${PWSH_VERSION:-}"
+if [[ -z "${PWSH_VERSION}" ]]; then
+  echo "Resolving latest stable PowerShell release..."
+  RELEASE_URL="$(curl -fsSL -o /dev/null -w '%{url_effective}' \
+    'https://aka.ms/PowerShell-Release?tag=stable')"
+  RESOLVED_NAME="$(basename "${RELEASE_URL}")"
 
-echo "Cleaning up downloaded package..."
-rm packages-microsoft-prod.deb
+  case "${RESOLVED_NAME}" in
+    v*)
+      PWSH_VERSION="${RESOLVED_NAME}"
+      ;;
+    powershell-*-linux-arm64.tar.gz)
+      PWSH_VERSION_NUM="${RESOLVED_NAME#powershell-}"
+      PWSH_VERSION_NUM="${PWSH_VERSION_NUM%-linux-arm64.tar.gz}"
+      PWSH_VERSION="v${PWSH_VERSION_NUM}"
+      ;;
+    *)
+      echo "Failed to resolve the latest stable PowerShell release." >&2
+      echo "Resolved URL: ${RELEASE_URL}" >&2
+      exit 1
+      ;;
+  esac
+fi
 
-# --- Install PowerShell ---
-echo "Updating package lists after adding Microsoft repo..."
-sudo apt update
+if [[ -z "${PWSH_VERSION}" || "${PWSH_VERSION}" == "null" ]]; then
+  echo "Failed to determine PowerShell version." >&2
+  exit 1
+fi
 
-echo "Installing PowerShell..."
-sudo apt install -y powershell
+# Strip leading 'v' for the filename: v7.4.5 -> 7.4.5
+PWSH_VERSION_NUM="${PWSH_VERSION#v}"
+TARBALL="powershell-${PWSH_VERSION_NUM}-linux-arm64.tar.gz"
+URL="https://github.com/PowerShell/PowerShell/releases/download/${PWSH_VERSION}/${TARBALL}"
 
-echo "PowerShell installation complete. You can now run 'pwsh'."
+echo "PowerShell version: ${PWSH_VERSION}"
+echo "Download URL:       ${URL}"
 
-# Optional: Verify installation
+# --- Download ---
+TMPDIR="$(mktemp -d)"
+trap 'rm -rf "${TMPDIR}"' EXIT
+
+echo "Downloading ${TARBALL}..."
+curl -fL --retry 3 -o "${TMPDIR}/${TARBALL}" "${URL}"
+
+# --- Install ---
+INSTALL_DIR="/opt/microsoft/powershell/7"
+echo "Installing to ${INSTALL_DIR}..."
+sudo rm -rf "${INSTALL_DIR}"
+sudo mkdir -p "${INSTALL_DIR}"
+sudo tar -xzf "${TMPDIR}/${TARBALL}" -C "${INSTALL_DIR}"
+sudo chmod +x "${INSTALL_DIR}/pwsh"
+
+# Symlink into PATH
+sudo ln -sf "${INSTALL_DIR}/pwsh" /usr/bin/pwsh
+
+echo "PowerShell installation complete."
 pwsh --version
