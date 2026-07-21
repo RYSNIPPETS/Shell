@@ -1,63 +1,67 @@
-#!/bin/bash
-set -e # Exit immediately if a command exits with a non-zero status.
+#!/usr/bin/env bash
 
-# --- Configuration ---
-# Specify the .NET version/channel. LTS is generally recommended.
-# Other examples: "8.0", "STS" (Standard Term Support), "preview"
-DOTNET_CHANNEL="LTS"
-# Specify architecture (arm64, x64, etc.). Should auto-detect but explicit is safer.
-DOTNET_ARCH="arm64"
+set -euo pipefail
 
-# --- Dependency Installation ---
-# Note: Dependency names might vary. Check official MS docs for your distro/version.
-# Example for Debian/Ubuntu based systems (adapt as needed):
-echo "Installing dependencies (requires sudo)..."
-# Update package list first
+die() {
+  echo "Error: $*" >&2
+  exit 1
+}
+
+if ((EUID == 0)); then
+  die "run this current-user installer without sudo."
+fi
+command -v apt-get >/dev/null 2>&1 || die "this script requires an APT-based distribution."
+command -v sudo >/dev/null 2>&1 || die "sudo is required to install runtime dependencies."
+
+detected_arch="$(dpkg --print-architecture)"
+[[ "$detected_arch" == "arm64" ]] || die "this script targets arm64; detected $detected_arch."
+
+dotnet_channel="${DOTNET_CHANNEL:-LTS}"
+dotnet_arch="arm64"
+install_dir="$HOME/.dotnet"
+
+work_dir="$(mktemp -d)"
+cleanup() {
+  rm -rf -- "$work_dir"
+}
+trap cleanup EXIT
+
+echo "Installing .NET runtime dependencies..."
 sudo apt-get update
-# Install common dependencies - adjust based on distro & .NET version requirements
-# libicu usually comes from 'icu-devtools' or similar, check package manager
-# libssl dependency is often libssl3 now
-sudo apt-get install -y libc6 libgcc1 libgssapi-krb5-2 libicu-dev libssl3 libstdc++6 zlib1g wget
+sudo apt-get install -y --no-install-recommends \
+  ca-certificates curl libc6 libgcc-s1 libgssapi-krb5-2 libicu-dev \
+  libssl3 libstdc++6 zlib1g
 
-# --- Download .NET Install Script ---
-echo "Downloading .NET install script..."
-wget https://dot.net/v1/dotnet-install.sh -O dotnet-install.sh --quiet
-chmod +x dotnet-install.sh
+echo "Downloading Microsoft's .NET installer..."
+curl -fsSL --retry 3 -o "$work_dir/dotnet-install.sh" https://dot.net/v1/dotnet-install.sh
 
-# --- Install .NET SDK ---
-# Installs to $HOME/.dotnet by default
-echo "Installing .NET SDK ($DOTNET_CHANNEL) for $DOTNET_ARCH..."
-./dotnet-install.sh --channel "$DOTNET_CHANNEL" --architecture "$DOTNET_ARCH" --install-dir "$HOME/.dotnet"
+echo "Installing the $dotnet_channel .NET SDK for $dotnet_arch..."
+bash "$work_dir/dotnet-install.sh" \
+  --channel "$dotnet_channel" \
+  --architecture "$dotnet_arch" \
+  --install-dir "$install_dir"
 
-# --- Set Up Environment Variables for Current User ---
-# Detect shell and update the appropriate profile file
-PROFILE_FILE=""
-if [ -n "$BASH_VERSION" ]; then
-    PROFILE_FILE="$HOME/.bashrc"
-elif [ -n "$ZSH_VERSION" ]; then
-    PROFILE_FILE="$HOME/.zshrc"
+if [[ -n "${PROFILE_FILE:-}" ]]; then
+  profile_file="$PROFILE_FILE"
 else
-    # Fallback for other shells, may need adjustment
-    PROFILE_FILE="$HOME/.profile"
+  case "${SHELL:-}" in
+    */zsh) profile_file="$HOME/.zshrc" ;;
+    */bash) profile_file="$HOME/.bashrc" ;;
+    *) profile_file="$HOME/.profile" ;;
+  esac
 fi
 
-echo "Adding .NET environment variables to $PROFILE_FILE..."
+touch "$profile_file"
+if ! grep -Fqx '# >>> dotnet SDK >>>' "$profile_file"; then
+  cat >>"$profile_file" <<'EOF'
 
-# Ensure the export lines are added only once
-grep -q 'export DOTNET_ROOT=' "$PROFILE_FILE" || echo '' >> "$PROFILE_FILE" # Add newline if needed
-grep -q 'export DOTNET_ROOT=' "$PROFILE_FILE" || echo '# .NET Core SDK paths' >> "$PROFILE_FILE"
-grep -q 'export DOTNET_ROOT=' "$PROFILE_FILE" || echo 'export DOTNET_ROOT=$HOME/.dotnet' >> "$PROFILE_FILE"
-grep -q '$DOTNET_ROOT/tools' "$PROFILE_FILE" || echo 'export PATH=$PATH:$DOTNET_ROOT:$DOTNET_ROOT/tools' >> "$PROFILE_FILE"
+# >>> dotnet SDK >>>
+export DOTNET_ROOT="$HOME/.dotnet"
+export PATH="$DOTNET_ROOT:$DOTNET_ROOT/tools:$PATH"
+# <<< dotnet SDK <<<
+EOF
+fi
 
-# --- Clean Up ---
-echo "Cleaning up downloaded script..."
-rm dotnet-install.sh
-
-# --- Final Instructions ---
-echo ""
-echo ".NET SDK installation complete!"
-echo "Environment variables added to $PROFILE_FILE."
-echo "Please restart your terminal or run 'source $PROFILE_FILE' for changes to take effect."
-echo "Verify installation by running: dotnet --version"
-
-exit 0
+echo ".NET SDK installation completed."
+echo "Restart your shell or run: source \"$profile_file\""
+"$install_dir/dotnet" --version

@@ -1,43 +1,48 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
-# Add the official PPA for Nvidia graphics drivers
-# The -y flag automatically agrees to add the repository
-echo "Adding the graphics-drivers PPA..."
-sudo add-apt-repository ppa:graphics-drivers/ppa -y
+set -euo pipefail
 
-# Update the package list to include drivers from the PPA
-echo "Updating package lists..."
-sudo apt update
+die() {
+  echo "Error: $*" >&2
+  exit 1
+}
 
-# Autoinstall the recommended Nvidia driver
-# This command checks your hardware and installs the best driver available,
-# including those from the PPA you just added.
-echo "Autoinstalling the recommended Nvidia driver..."
-sudo ubuntu-drivers autoinstall
+[[ -r /etc/os-release ]] || die "cannot identify the operating system."
+# shellcheck source=/dev/null
+. /etc/os-release
+if [[ "${ID:-}" != "ubuntu" && "${ID_LIKE:-}" != *ubuntu* ]]; then
+  die "ubuntu-drivers is Ubuntu-specific; this script requires Ubuntu or an Ubuntu derivative."
+fi
 
-# Install nvidia-settings (often included, but good to ensure)
-# Install Vulkan utilities (useful for checking Vulkan support)
-echo "Installing nvidia-settings and vulkan-utils..."
-sudo apt install nvidia-settings vulkan-utils -y
+command -v apt-get >/dev/null 2>&1 || die "apt-get is required."
+if ((EUID == 0)); then
+  sudo_cmd=()
+elif command -v sudo >/dev/null 2>&1; then
+  sudo_cmd=(sudo)
+else
+  die "run as root or install sudo."
+fi
 
-echo ""
-echo "---------------------------------------------------------------------"
-echo " Nvidia driver installation process initiated."
-echo " A REBOOT IS REQUIRED for the new drivers to take effect."
-echo " After rebooting, you can verify the installation by running:"
-echo "   nvidia-smi"
-echo " Or check Vulkan support with:"
-echo "   vulkaninfo | grep deviceName"
-echo "---------------------------------------------------------------------"
+if command -v lspci >/dev/null 2>&1; then
+  pci_devices="$(lspci -nn)"
+  if ! grep -qi 'NVIDIA' <<<"$pci_devices"; then
+    die "no NVIDIA PCI device was detected."
+  fi
+fi
 
-# Optional: Prompt for reboot (uncomment if you want the script to offer)
-# read -p "Reboot now? (y/N): " response
-# if [[ "$response" =~ ^([yY][eE][sS]|[yY])$ ]]
-# then
-#    echo "Rebooting..."
-#    sudo reboot
-# else
-#    echo "Please remember to reboot your system manually."
-# fi
+echo "Installing Ubuntu's driver discovery utility..."
+"${sudo_cmd[@]}" apt-get update
+"${sudo_cmd[@]}" apt-get install -y ubuntu-drivers-common
 
-exit 0
+echo "Available NVIDIA drivers:"
+ubuntu-drivers list || true
+
+echo "Installing Ubuntu's recommended NVIDIA driver..."
+"${sudo_cmd[@]}" ubuntu-drivers install
+
+echo "Installing NVIDIA settings and Vulkan diagnostics..."
+"${sudo_cmd[@]}" apt-get install -y nvidia-settings vulkan-tools
+
+echo
+echo "NVIDIA driver installation completed. Reboot before using the new driver."
+echo "After rebooting, verify it with 'nvidia-smi' and 'vulkaninfo --summary'."

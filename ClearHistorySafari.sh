@@ -1,79 +1,70 @@
-#!/bin/bash
-# Improved script to clear the Safari browser history by removing database files.
-# WARNING: Directly deleting application support files can sometimes have unintended side effects.
-#          It is strongly recommended to quit Safari before running this script.
+#!/usr/bin/env bash
 
-echo "Attempting to clear Safari history..."
+set -euo pipefail
 
-# Check if Safari is running
-# The '-x' flag checks for exact match, '--' signifies end of options for pgrep
-if pgrep -xq -- "Safari"; then
-    echo "WARNING: Safari is currently running."
-    echo "It is highly recommended to quit Safari manually before proceeding."
-    # Optional: Add a prompt to quit or exit here if desired.
-    # For now, we'll just warn and continue, but deletion might fail.
-    sleep 3 # Give user a moment to read the warning
+force=false
+case "${1:-}" in
+  "") ;;
+  --force) force=true ;;
+  *)
+    echo "Usage: $0 [--force]" >&2
+    exit 2
+    ;;
+esac
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  echo "Error: this script only supports macOS." >&2
+  exit 1
+fi
+command -v pgrep >/dev/null 2>&1 || {
+  echo "Error: pgrep is not installed." >&2
+  exit 1
+}
+
+if pgrep -xq Safari 2>/dev/null; then
+  if [[ "$force" != true ]]; then
+    echo "Error: Safari is running. Quit it and run this script again." >&2
+    echo "Use --force only if you understand the risk of deleting an open database." >&2
+    exit 1
+  fi
+  echo "Warning: Safari is running; continuing because --force was supplied." >&2
+else
+  pgrep_status=$?
+  if ((pgrep_status != 1)); then
+    echo "Error: unable to determine whether Safari is running." >&2
+    exit 1
+  fi
 fi
 
-# Define the path to Safari's Library folder using $HOME
 safari_library_path="$HOME/Library/Safari"
-
-# Define the files related to Browse history
-# Note: This might need adjustment in future macOS versions
 history_files=(
-    "$safari_library_path/History.db"
-    "$safari_library_path/History.db-shm"
-    "$safari_library_path/History.db-wal"
-    # Consider adding other files if needed, e.g., Downloads.plist, LastSession.plist for more thorough cleaning
-    # "$safari_library_path/Downloads.plist"
-    # "$safari_library_path/LastSession.plist"
+  "$safari_library_path/History.db"
+  "$safari_library_path/History.db-shm"
+  "$safari_library_path/History.db-wal"
 )
-
-# Check which history files exist
 files_to_remove=()
-found_files=false
+
 for file in "${history_files[@]}"; do
-    if [ -e "$file" ]; then # Use -e to check for general existence (file, symlink, etc.)
-        files_to_remove+=("$file")
-        found_files=true
-    fi
+  if [[ -e "$file" ]]; then
+    files_to_remove+=("$file")
+  fi
 done
 
-# Exit if no relevant files were found
-if ! $found_files; then
-    echo "No Safari history files (History.db*) found in $safari_library_path."
-    echo "History may already be clear or stored elsewhere."
-    exit 0
+if ((${#files_to_remove[@]} == 0)); then
+  echo "No Safari History.db files were found in $safari_library_path."
+  exit 0
 fi
 
-echo "The following Safari history-related files will be removed:"
-printf " - %s\n" "${files_to_remove[@]}"
-
-# Attempt to remove the files
-# Use '-f' to force removal without prompting and ignore non-existent files (though we checked already)
-rm -f "${files_to_remove[@]}"
-
-# Verify removal and report status
-all_removed=true
-final_message="Safari history clearing process finished."
+echo "Removing the following local Safari history database files:"
+printf '  %s\n' "${files_to_remove[@]}"
+rm -f -- "${files_to_remove[@]}"
 
 for file in "${files_to_remove[@]}"; do
-    if [ -e "$file" ]; then
-        echo "Error: Failed to remove $file."
-        all_removed=false
-    fi
+  if [[ -e "$file" ]]; then
+    echo "Error: failed to remove $file." >&2
+    exit 1
+  fi
 done
 
-if $all_removed; then
-    echo "Successfully removed Safari history files."
-    echo "Safari will recreate necessary files on its next launch."
-else
-    final_message="Error: Failed to remove one or more history files."
-    echo "$final_message"
-    echo "Possible reasons: Permissions issues, System Integrity Protection (SIP), or Safari is still running and locking the files."
-    echo "Please ensure Safari is fully quit and try again. If issues persist, check permissions or consider SIP limitations."
-    exit 1 # Exit with an error code
-fi
-
-echo "$final_message"
-exit 0
+echo "Safari's local history database files were removed."
+echo "Safari will recreate them the next time it starts."

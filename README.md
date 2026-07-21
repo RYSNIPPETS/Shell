@@ -20,42 +20,50 @@ the intended platform is noted below.
 
 | Script | Purpose |
 | --- | --- |
-| [`InstallNvidiaDrivers4Debian.sh`](InstallNvidiaDrivers4Debian.sh) | Uses Ubuntu's graphics-drivers PPA and `ubuntu-drivers` to install the recommended NVIDIA driver and Vulkan utilities. |
-| [`Prep4Gaming_Steam.sh`](Prep4Gaming_Steam.sh) | Enables 32-bit package support and installs Steam plus common graphics, audio, and runtime libraries on Debian/Ubuntu systems. |
+| [`InstallNvidiaDrivers4Debian.sh`](InstallNvidiaDrivers4Debian.sh) | Uses Ubuntu's supported `ubuntu-drivers` workflow to install the recommended NVIDIA driver and Vulkan diagnostics. Despite its historical filename, this script is Ubuntu-specific. |
+| [`Prep4Gaming_Steam.sh`](Prep4Gaming_Steam.sh) | Enables i386 package support and installs Steam plus the available Mesa/Vulkan runtime packages on amd64 Debian/Ubuntu systems. |
 
 ## System and browser maintenance
 
 | Script | Purpose |
 | --- | --- |
-| [`ClearHistorySafari.sh`](ClearHistorySafari.sh) | Removes Safari's local history database files on macOS after warning if Safari is running. |
+| [`ClearHistorySafari.sh`](ClearHistorySafari.sh) | Removes Safari's local history database files on macOS and refuses to proceed while Safari is running unless `--force` is supplied. |
 | [`ResizeDrive4Debian.sh`](ResizeDrive4Debian.sh) | Inspects or expands a selected disk partition to the end of its device with `parted`; it does not resize the filesystem inside the partition. |
 
 ## Remote host administration
 
 | Script | Purpose |
 | --- | --- |
-| [`CopyFile2RemoteHosts.sh`](CopyFile2RemoteHosts.sh) | Demonstrates copying a file to several hosts with `pscp`; its host list, username, password, and filename are placeholders that must be replaced. |
-| [`SSH4Hosts.sh`](SSH4Hosts.sh) | Demonstrates installing an SSH key across a generated set of hosts with `sshpass` and `ssh-copy-id`; its credentials and hostnames must be customized first. |
+| [`CopyFile2RemoteHosts.sh`](CopyFile2RemoteHosts.sh) | Copies one local file to each host in a host-list file using OpenSSH `scp` and existing SSH credentials. |
+| [`SSH4Hosts.sh`](SSH4Hosts.sh) | Installs a selected public key on each host in a host-list file with `ssh-copy-id`, preserving host-key verification. |
 
 ## Privacy and proxy tools
 
 | Script | Purpose |
 | --- | --- |
-| [`firefoxproxy4kali.sh`](firefoxproxy4kali.sh) | Provides a Kali Linux workflow for configuring ProxyChains with Tor and launching Firefox through the proxy. |
+| [`firefoxproxy4kali.sh`](firefoxproxy4kali.sh) | Validates a leak-resistant ProxyChains/Tor configuration, starts Tor, and launches Firefox through the proxy on Kali Linux. |
 
 ## Usage
 
-Review and customize a script before running it. Then make it executable and
-run it from a terminal:
+Review a script before running it. The scripts are executable and can be run
+from a terminal:
 
 ```bash
-chmod +x ScriptName.sh
 ./ScriptName.sh
 ```
 
-Some scripts expect to be run as root, while others invoke `sudo` only for the
-commands that need it. Follow the checks and instructions in the individual
-script rather than automatically running every script with `sudo`.
+Most installers elevate only the commands that need it and also work when
+already running as root. `InstallNET4arm64_CurrentUser.sh` must run as the
+target user, while `ResizeDrive4Debian.sh` requires root only when its explicit
+`apply` mode is selected.
+
+The remote-host scripts take their values as arguments instead of embedding
+credentials. For example:
+
+```bash
+./CopyFile2RemoteHosts.sh ./package.tar.gz ./hosts.txt /tmp deploy
+./SSH4Hosts.sh ./hosts.txt ~/.ssh/id_ed25519.pub deploy
+```
 
 ## Safety notes
 
@@ -66,11 +74,14 @@ environment first and keep appropriate backups.
 
 In particular:
 
-- Replace every example hostname, username, password, and file path before
-  using the remote-host scripts.
-- `SSH4Hosts.sh` temporarily writes a password to disk and disables strict SSH
-  host-key checking. Treat it as a starting point, not a secure default.
+- The remote-host scripts rely on your SSH agent, key, or interactive password
+  prompt; they do not accept or store passwords.
+- Verify newly presented SSH host keys before trusting them. The scripts retain
+  OpenSSH's default verification prompts and reject changed host keys.
 - Back up important data before using `ResizeDrive4Debian.sh`, and remember to
   resize the filesystem separately after expanding a partition.
+- Apple's supported Safari History > Clear History command clears more data
+  and can sync through iCloud; `ClearHistorySafari.sh` only removes the local
+  `History.db` files.
 - Confirm that repository URLs, signing keys, release versions, and package
   names are still appropriate for your operating-system release.
